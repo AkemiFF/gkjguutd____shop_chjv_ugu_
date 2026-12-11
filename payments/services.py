@@ -1,5 +1,5 @@
 # services.py
-import os
+from decimal import Decimal
 
 import stripe
 from django.conf import settings
@@ -16,7 +16,10 @@ def create_payment_intent(amount_eur, reference, metadata=None, return_url=None)
     - return_url: URL de redirection après paiement (pour 3DS)
     """
     # Stripe attend le montant en cents
-    amount_cents = int(amount_eur * 100)
+    amount = Decimal(str(amount_eur))
+    if not amount.is_finite() or amount <= 0 or amount * 100 != (amount * 100).to_integral_value():
+        raise ValueError('Invalid payment amount')
+    amount_cents = int(amount * 100)
     params = {
         'amount': amount_cents,
         'currency': 'eur',
@@ -40,7 +43,8 @@ def create_payment_intent(amount_eur, reference, metadata=None, return_url=None)
             mode='payment',
             success_url=return_url + '?session_id={CHECKOUT_SESSION_ID}',
             cancel_url=return_url + '?canceled=true',
-            metadata={'reference': reference},
+            metadata=params['metadata'],
+            payment_intent_data={'metadata': params['metadata']},
         )
         return {'checkout_url': session.url, 'id': session.id, 'reference': reference}
 

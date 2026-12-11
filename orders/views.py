@@ -1,3 +1,5 @@
+from uuid import uuid4
+from django.db import transaction
 from cart.models import Cart
 from django.contrib.sessions.models import Session
 from django.shortcuts import get_object_or_404
@@ -14,12 +16,13 @@ from .serializers import *
 class CreateOrderView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @transaction.atomic
     def post(self, request):
         # Vérifier le panier et calculer le prix total
-        cart = Cart.objects.filter(user=request.user).first()
+        cart = Cart.objects.select_for_update().filter(user=request.user).first()
         if not cart:
             session_key = request.session.session_key
-            cart = Cart.objects.filter(session=session_key).first()
+            cart = Cart.objects.select_for_update().filter(session_id=session_key, user=None).first() if session_key else None
 
         if not cart:
             return Response({"error": "Le panier est vide."}, status=status.HTTP_400_BAD_REQUEST)
@@ -27,7 +30,9 @@ class CreateOrderView(APIView):
         total_price = sum(item.get_total_price() for item in cart.items.all())
 
         
-        reference = request.data.get('reference')  # Obtenir la référence depuis request.data
+        reference = uuid4().hex
+        if total_price <= 0:
+            return Response({'error': 'Invalid cart total'}, status=400)
 
         # Créer les données de commande
         order_data = {
@@ -46,12 +51,12 @@ class CreateOrderView(APIView):
                     order=order,
                     product=cart_item.product,
                     quantity=cart_item.quantity,
-                    price=cart_item.get_total_price(),
+                    price=cart_item.product.price,
                 )
 
             cart.delete()
 
-            return Response({'id': order.id}, status=status.HTTP_201_CREATED)
+            return Response({'id': order.id, 'reference': order.reference}, status=status.HTTP_201_CREATED)
         print(serializer.errors)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
@@ -76,7 +81,7 @@ class OrderListView(APIView):
 
 
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsAdminUser])
 def update_order_status(request, order_id):
     try:
         order = Order.objects.get(id=order_id)
